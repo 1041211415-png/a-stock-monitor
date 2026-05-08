@@ -1,0 +1,102 @@
+name: A股大盘监控
+
+on:
+  # 定时执行 - 交易日开盘和收盘
+  schedule:
+    # 北京时间 09:30 (UTC 01:30) - 开盘监控
+    - cron: '30 1 * * 1-5'
+    # 北京时间 15:00 (UTC 07:00) - 收盘监控
+    - cron: '0 7 * * 1-5'
+  
+  # 也支持手动触发
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '执行模式'
+        required: true
+        default: 'full'
+        type: choice
+        options:
+          - full
+          - morning
+          - afternoon
+
+env:
+  PYTHON_VERSION: '3.10'
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    
+    steps:
+      # 1. 检出代码
+      - name: 检出代码
+        uses: actions/checkout@v4
+      
+      # 2. 设置Python环境
+      - name: 设置Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      
+      # 3. 安装依赖
+      - name: 安装Python依赖
+        run: |
+          pip install requests pillow matplotlib pandas numpy
+      
+      # 4. 配置代理
+      - name: 配置代理
+        run: |
+          echo "配置代理信息..."
+          # 将环境变量转换为代理格式
+          if [ -n "${{ secrets.PROXY_HOST }}" ]; then
+            echo "使用代理: ${{ secrets.PROXY_HOST }}"
+            # 代理配置已通过环境变量传递给脚本
+          else
+            echo "警告: 未配置代理，将尝试直连"
+          fi
+        env:
+          PROXY_HOST: ${{ secrets.PROXY_HOST }}
+          PROXY_PORT: ${{ secrets.PROXY_PORT }}
+          PROXY_USERNAME: ${{ secrets.PROXY_USERNAME }}
+          PROXY_PASSWORD: ${{ secrets.PROXY_PASSWORD }}
+      
+      # 5. 执行监控脚本
+      - name: 执行大盘监控
+        run: python market_monitor.py
+        env:
+          PROXY_HOST: ${{ secrets.PROXY_HOST }}
+          PROXY_PORT: ${{ secrets.PROXY_PORT }}
+          PROXY_USERNAME: ${{ secrets.PROXY_USERNAME }}
+          PROXY_PASSWORD: ${{ secrets.PROXY_PASSWORD }}
+      
+      # 6. 生成图表
+      - name: 生成监控图表
+        run: python generate_chart.py
+        if: always()
+      
+      # 7. 上传数据作为artifact
+      - name: 上传监控数据
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-data-${{ github.run_number }}
+          path: |
+            market_data.json
+            market_chart.png
+            market_report.md
+          retention-days: 30
+      
+      # 8. 生成报告
+      - name: 生成报告
+        run: python generate_report.py
+        if: always()
+      
+      # 9. 提交到gh-pages (可选)
+      - name: 部署到GitHub Pages
+        uses: peaceiris/actions-gh-pages@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./output
+          publish_branch: gh-pages
